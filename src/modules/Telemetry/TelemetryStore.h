@@ -45,6 +45,9 @@ template <typename T> class TelemetryStore
             markPublished(indices[k], ch);
     }
 
+    /// Readings outlive a reboot or deep sleep
+    virtual bool persistent() const { return false; }
+
     bool isEmpty() const { return size() == 0; }
 
     bool newest(TelemetryReading<T> &out) { return size() > 0 && at(size() - 1, out); }

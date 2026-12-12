@@ -238,6 +238,7 @@ class FileTelemetryStore : public TelemetryStore<T>
 
     uint16_t size() const override { return usable ? count : 0; }
     uint16_t capacity() const override { return usable ? hdr.slots : 0; }
+    bool persistent() const override { return usable; }
 
     bool at(uint16_t i, TelemetryReading<T> &out) override
     {

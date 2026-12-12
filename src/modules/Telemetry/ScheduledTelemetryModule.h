@@ -75,7 +75,9 @@ template <typename Derived, typename TMetrics> class ScheduledTelemetryModule : 
                                                            self().numOnlineNodes, TrafficType::TELEMETRY);
         // Unset: read as often as the mesh publishes, as before the read interval existed. That is the scaled mesh
         // interval, so a regional throttle or a busy mesh slows the reads too.
-        const uint32_t readSecs = self().readIntervalSecs();
+        // Readings kept in RAM die in deep sleep: read at the publishes then, as if no read interval were set
+        const bool keepsReadings = !isPowerSavingSensor() || (history && history->persistent());
+        const uint32_t readSecs = keepsReadings ? self().readIntervalSecs() : 0;
         c.readMs = readSecs ? Default::getConfiguredOrDefaultMs(
                                   Default::getConfiguredOrMinimumValue(readSecs, min_telemetry_read_interval_secs))
                             : c.meshMs;
