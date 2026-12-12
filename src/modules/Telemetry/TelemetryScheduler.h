@@ -93,11 +93,14 @@ class TelemetryScheduler
         }
     }
 
-    /// A stored read is due within MESH_ALIGN_MS: the mesh waits for it so the batch carries it
+    /// Batching, a stored read is due within MESH_ALIGN_MS: the mesh waits for it so the batch carries it.
+    /// Never more than half a read interval, or a short one would hold the mesh forever.
     bool storedReadSoon(uint32_t nowMs, const TelemetryCadence &c) const
     {
+        if (!c.batchReadings)
+            return false;
         const uint32_t ms = remaining(nowMs, lastStoredMs, c.readMs);
-        return ms > 0 && ms <= MESH_ALIGN_MS;
+        return ms > 0 && ms <= MESH_ALIGN_MS && ms <= c.readMs / 2;
     }
 
     static constexpr uint32_t MESH_ALIGN_MS = 60 * 1000;

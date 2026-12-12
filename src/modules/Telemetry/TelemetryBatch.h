@@ -11,7 +11,7 @@
 
 #ifndef TELEMETRY_MAX_READINGS_PER_MESH_PACKET
 #define TELEMETRY_MAX_READINGS_PER_MESH_PACKET 10
-/// first_seq wraps here: 2 bytes on the wire, and a wrap takes 68 days at the shortest read interval
+/// first_seq wraps here: 2 bytes on the wire, and a wrap takes 11 days at the shortest read interval
 #define TELEMETRY_SEQ_MODULUS 16384
 #endif
 
@@ -158,8 +158,11 @@ uint16_t encodeTelemetryBatch(TelemetryStore<T> &store, TelemetryPublishChannel 
     TelemetryReading<T> reading;
     bool previousUntimed = false;
     for (uint16_t i = 0; i < store.size() && taken < maxReadings; i++) {
-        if (!store.at(i, reading))
+        if (!store.at(i, reading)) {
+            if (taken > 0) // a delta past an unreadable slot would misdate the readings before it
+                break;
             continue;
+        }
         const bool untimed = reading.time == 0;
         if (!(reading.publishedMask & ch)) {
             // first_seq numbers the readings by position, so a batch stops at a gap; the rest go next time

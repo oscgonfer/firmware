@@ -37,6 +37,14 @@ static TelemetryCadence cadence(uint32_t mqttMs = 0)
     return {READ_MS, PHONE_MS, MESH_MS, mqttMs};
 }
 
+// SENSOR reading more often than it publishes: readings go out in batches
+static TelemetryCadence batchedCadence()
+{
+    TelemetryCadence c = cadence();
+    c.batchReadings = true;
+    return c;
+}
+
 // Power-saving SENSOR: the publishes ride on the read wake-ups
 static TelemetryCadence sleepyCadence()
 {
@@ -161,11 +169,20 @@ static void test_scheduler_meshWaitsForImminentRead()
     TelemetryScheduler s;
     s.onRead(1000U, true, true, READ_MS);
     const uint32_t now = 1000U + READ_MS - 2000U;
-    TEST_ASSERT_TRUE(s.storedReadSoon(now, cadence()));
-    TEST_ASSERT_FALSE(s.storedReadSoon(1000U + READ_MS - TelemetryScheduler::MESH_ALIGN_MS - 1U, cadence()));
-    TEST_ASSERT_FALSE(s.storedReadSoon(1000U + READ_MS, cadence())); // due now: the read runs first anyway
+    TEST_ASSERT_TRUE(s.storedReadSoon(now, batchedCadence()));
+    TEST_ASSERT_FALSE(s.storedReadSoon(1000U + READ_MS - TelemetryScheduler::MESH_ALIGN_MS - 1U, batchedCadence()));
+    TEST_ASSERT_FALSE(s.storedReadSoon(1000U + READ_MS, batchedCadence())); // due now: the read runs first anyway
+    // Not batching, the mesh never waits
+    TEST_ASSERT_FALSE(s.storedReadSoon(now, cadence()));
+    // A one-minute read interval: right after a read the next is not "soon", or the mesh would never go
+    TelemetryCadence fast = batchedCadence();
+    fast.readMs = 60000U;
+    TelemetryScheduler f;
+    f.onRead(1000U, true, true, fast.readMs);
+    TEST_ASSERT_FALSE(f.storedReadSoon(1001U, fast));
+    TEST_ASSERT_TRUE(f.storedReadSoon(1000U + 50000U, fast));
     // A mesh already due waits for that read instead of reporting 0 ms (no 1 s polling meanwhile)
-    TEST_ASSERT_EQUAL_UINT32(2000U, s.msUntilNextAction(now, cadence(), false, 0U, 0U));
+    TEST_ASSERT_EQUAL_UINT32(2000U, s.msUntilNextAction(now, batchedCadence(), false, 0U, 0U));
 }
 
 // A stamp taken at millis() == 0 must not read as "never"
@@ -628,6 +645,33 @@ static void test_batch_firstTimedAfterUntimedKeepsDelta()
     TEST_ASSERT_FALSE(h.readings[1].has_delta_secs);
 }
 
+// A slot that cannot be read ends the batch: a delta across it would misdate the readings before it.
+struct HoleStore : RamTelemetryStore<meshtastic_AirQualityMetrics> {
+    uint16_t hole;
+    explicit HoleStore(uint16_t h) : RamTelemetryStore<meshtastic_AirQualityMetrics>(8), hole(h) {}
+    bool at(uint16_t i, TelemetryReading<meshtastic_AirQualityMetrics> &out) override
+    {
+        return i != hole && RamTelemetryStore<meshtastic_AirQualityMetrics>::at(i, out);
+    }
+};
+
+static void test_batch_stopsAtUnreadableSlot()
+{
+    HoleStore store(1);
+    store.push(aq(1), 0, 360);
+    store.push(aq(2), 0, 360);
+    store.push(aq(3), 1700000000, 360);
+
+    uint8_t buf[meshtastic_Constants_DATA_PAYLOAD_LEN];
+    uint16_t idx[TELEMETRY_MAX_READINGS_PER_BATCH];
+    size_t size = 0;
+    TEST_ASSERT_EQUAL_UINT16(1, encodeTelemetryBatch(store, TELEMETRY_PUBLISHED_MESH, 10, buf, sizeof(buf), size, idx));
+    store.markPublished(0, TELEMETRY_PUBLISHED_MESH);
+    // The next batch starts past the hole, so it does not stall
+    TEST_ASSERT_EQUAL_UINT16(1, encodeTelemetryBatch(store, TELEMETRY_PUBLISHED_MESH, 10, buf, sizeof(buf), size, idx));
+    TEST_ASSERT_EQUAL_UINT16(2, idx[0]);
+}
+
 static void test_batch_capsAtMaxReadings()
 {
     RamTelemetryStore<meshtastic_AirQualityMetrics> store(8);
@@ -861,6 +905,7 @@ void setup()
     RUN_TEST(test_sensors_leadIsSlowestSleepingSensor);
     RUN_TEST(test_batch_takesUnpublishedOldestFirstWithTimeOrDelta);
     RUN_TEST(test_batch_firstTimedAfterUntimedKeepsDelta);
+    RUN_TEST(test_batch_stopsAtUnreadableSlot);
     RUN_TEST(test_batch_capsAtMaxReadings);
     RUN_TEST(test_batch_shrinksToFit);
     RUN_TEST(test_batch_nothingUnpublishedEncodesNothing);
