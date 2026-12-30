@@ -206,26 +206,27 @@ void EnvironmentTelemetryModule::setDisplayMetric(DisplayMetric metric)
 
 void EnvironmentTelemetryModule::refreshDisplayedMeasurement()
 {
-    // Only "this node" shows live values: in Mesh a refresh every second would always be the newest
-    if (getDisplaySource() != DisplaySource::LocalSensor ||
-        (lastLocalDisplayRefreshMs != 0 &&
-         Throttle::isWithinTimespanMs(lastLocalDisplayRefreshMs, LOCAL_DISPLAY_REFRESH_INTERVAL_MS)))
+    if (lastLocalDisplayRefreshMs != 0 &&
+        Throttle::isWithinTimespanMs(lastLocalDisplayRefreshMs, LOCAL_DISPLAY_REFRESH_INTERVAL_MS))
         return;
     lastLocalDisplayRefreshMs = Time::skipZero(millis());
 
     meshtastic_Telemetry local = meshtastic_Telemetry_init_zero;
     if (!getEnvironmentTelemetry(&local))
         return;
+    alertOnLocalIaq(local.variant.environment_metrics);
+    // Keep local alerts independent, without replacing a selected remote reading on every refresh.
+    if (!readings.isShowingLocal(getDisplaySource()))
+        return;
     meshtastic_MeshPacket *localPacket = allocDataProtobuf(local);
     if (localPacket != nullptr) {
         readings.storeLocal(*localPacket);
         packetPool.release(localPacket);
-        alertOnLocalIaq(local.variant.environment_metrics);
     }
 }
 
-// IAQ alert: banner above 150, buzzer above 200. Raised where our own sensor's sample is stored, so it
-// follows the local air whatever the screen shows; a remote reading never touches the alert state.
+// IAQ alert: banner above 150, buzzer above 200. Only real local samples touch the alert state,
+// independently of the selected display source or whether a packet can be sent.
 void EnvironmentTelemetryModule::alertOnLocalIaq(const meshtastic_EnvironmentMetrics &m)
 {
 #if HAS_SCREEN
@@ -550,16 +551,14 @@ std::vector<telemetryscreen::Row> environmentRows(meshtastic_EnvironmentMetrics 
 }
 } // namespace
 
-std::vector<EnvironmentTelemetryModule::DisplayMetric> EnvironmentTelemetryModule::availableMetrics() const
+std::vector<telemetryscreen::Row> EnvironmentTelemetryModule::availableReadings() const
 {
-    std::vector<DisplayMetric> metrics;
     uint32_t atMs;
     meshtastic_Telemetry telemetry;
-    if (telemetryscreen::decode(readings.shown(getDisplaySource(), atMs), meshtastic_Telemetry_environment_metrics_tag,
-                                telemetry))
-        for (const telemetryscreen::Row &r : environmentRows(telemetry.variant.environment_metrics))
-            metrics.push_back((DisplayMetric)r.metric);
-    return metrics;
+    if (!telemetryscreen::decode(readings.shown(getDisplaySource(), atMs), meshtastic_Telemetry_environment_metrics_tag,
+                                 telemetry))
+        return {};
+    return environmentRows(telemetry.variant.environment_metrics);
 }
 
 #if HAS_SCREEN

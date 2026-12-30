@@ -52,14 +52,20 @@ const meshtastic_MeshPacket *Readings::shown(Source source, uint32_t &atMs) cons
 {
     const Slot *slot = &local;
     if (source == Source::FavoriteNodesOnly)
-        slot = &favorite;
+        slot = mesh.packet && nodeDB->isFavorite(getFrom(mesh.packet)) ? &mesh : &favorite;
     else if (source == Source::Mesh && mesh.packet != nullptr && (local.packet == nullptr || meshIsNewest))
         slot = &mesh;
     atMs = slot->atMs;
     // A node unfavorited since it sent no longer belongs to Favorite Nodes Only
-    if (slot == &favorite && slot->packet != nullptr && !nodeDB->isFavorite(getFrom(slot->packet)))
+    if (source == Source::FavoriteNodesOnly && slot->packet != nullptr && !nodeDB->isFavorite(getFrom(slot->packet)))
         return nullptr;
     return slot->packet;
+}
+
+bool Readings::isShowingLocal(Source source) const
+{
+    uint32_t atMs;
+    return source != Source::FavoriteNodesOnly && shown(source, atMs) == local.packet;
 }
 
 bool decode(const meshtastic_MeshPacket *packet, pb_size_t variantTag, meshtastic_Telemetry &telemetry)
